@@ -29,7 +29,7 @@ revoke all on function public.normalize_phone(text) from public, anon, authentic
 revoke all on function public.generate_participation_id() from public, anon, authenticated;
 revoke all on function public.is_admin() from public, anon, authenticated;
 revoke all on function public.get_public_stats() from public, anon, authenticated;
-revoke all on function public.submit_contribution(text, text, integer) from public, anon, authenticated;
+revoke all on function public.submit_contribution(text, text, integer, text, double precision, double precision, text) from public, anon, authenticated;
 revoke all on function public.get_admin_stats() from public, anon, authenticated;
 
 -- -----------------------------------------------------------------------------
@@ -37,7 +37,7 @@ revoke all on function public.get_admin_stats() from public, anon, authenticated
 -- -----------------------------------------------------------------------------
 -- Public RPCs (safe, strictly scoped)
 grant execute on function public.get_public_stats() to anon, authenticated;
-grant execute on function public.submit_contribution(text, text, integer) to anon, authenticated;
+grant execute on function public.submit_contribution(text, text, integer, text, double precision, double precision, text) to anon, authenticated;
 
 -- Authenticated role helpers & admin RPC
 grant execute on function public.normalize_phone(text) to authenticated;

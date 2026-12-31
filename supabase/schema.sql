@@ -91,6 +91,10 @@ create table if not exists public.contributors (
   phone_normalized text generated always as (public.normalize_phone(phone)) stored,
   boxes integer not null check (boxes >= 1 and boxes <= 10000),
   payment_status text not null default 'unpaid' check (payment_status in ('paid', 'unpaid')),
+  collector_phone text not null default '' check (char_length(collector_phone) <= 20),
+  delivery_address text not null default '' check (char_length(delivery_address) <= 400),
+  delivery_lat double precision check (delivery_lat is null or (delivery_lat >= -90 and delivery_lat <= 90)),
+  delivery_lng double precision check (delivery_lng is null or (delivery_lng >= -180 and delivery_lng <= 180)),
   notes text default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -198,7 +202,37 @@ begin
   -- Clean whitespace
   new.name := btrim(regexp_replace(coalesce(new.name, ''), '\s+', ' ', 'g'));
   new.phone := btrim(coalesce(new.phone, ''));
+  new.collector_phone := btrim(coalesce(new.collector_phone, ''));
+  new.delivery_address := btrim(regexp_replace(coalesce(new.delivery_address, ''), '\s+', ' ', 'g'));
   new.notes := btrim(coalesce(new.notes, ''));
+
+  -- Validate optional collecting person mobile number if provided
+  if new.collector_phone <> '' then
+    if length(public.normalize_phone(new.collector_phone)) < 8
+       or length(public.normalize_phone(new.collector_phone)) > 15 then
+      raise exception 'INVALID_COLLECTOR_PHONE: Please enter a valid collecting person mobile number.'
+        using errcode = '22023';
+    end if;
+  end if;
+
+  -- Validate optional delivery address & coordinates
+  if char_length(new.delivery_address) > 400 then
+    raise exception 'INVALID_ADDRESS: Delivery address must be 400 characters or fewer.'
+      using errcode = '22023';
+  end if;
+
+  if (new.delivery_lat is null) <> (new.delivery_lng is null) then
+    raise exception 'INVALID_LOCATION: Both latitude and longitude must be provided together.'
+      using errcode = '22023';
+  end if;
+
+  if new.delivery_lat is not null and (
+    new.delivery_lat < -90 or new.delivery_lat > 90 or
+    new.delivery_lng < -180 or new.delivery_lng > 180
+  ) then
+    raise exception 'INVALID_LOCATION: Coordinates are out of valid range.'
+      using errcode = '22023';
+  end if;
 
   v_norm_phone := public.normalize_phone(new.phone);
 
@@ -352,10 +386,16 @@ $$;
 -- Allows public/anon users to submit a valid contribution and receive ONLY
 -- their own safe participation card receipt (never exposing phone, id, or
 -- payment status, and never granting SELECT on public.contributors).
+drop function if exists public.submit_contribution(text, text, integer);
+drop function if exists public.submit_contribution(text, text, integer, text, double precision, double precision);
 create or replace function public.submit_contribution(
   p_name text,
   p_phone text,
-  p_boxes integer
+  p_boxes integer,
+  p_delivery_address text default '',
+  p_delivery_lat double precision default null,
+  p_delivery_lng double precision default null,
+  p_collector_phone text default ''
 )
 returns jsonb
 language plpgsql
@@ -366,8 +406,26 @@ as $$
 declare
   v_row public.contributors%rowtype;
 begin
-  insert into public.contributors (name, phone, boxes, payment_status)
-  values (p_name, p_phone, p_boxes, 'unpaid')
+  insert into public.contributors (
+    name,
+    phone,
+    boxes,
+    payment_status,
+    collector_phone,
+    delivery_address,
+    delivery_lat,
+    delivery_lng
+  )
+  values (
+    p_name,
+    p_phone,
+    p_boxes,
+    'unpaid',
+    coalesce(p_collector_phone, ''),
+    coalesce(p_delivery_address, ''),
+    p_delivery_lat,
+    p_delivery_lng
+  )
   returning * into v_row;
 
   return jsonb_build_object(

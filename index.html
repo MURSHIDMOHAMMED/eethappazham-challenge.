@@ -19,6 +19,9 @@
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
 
+  <!-- Leaflet (Free OpenStreetMap) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+
   <!-- Custom Styles -->
   <link href="assets/css/style.css" rel="stylesheet">
 </head>
@@ -214,6 +217,29 @@
                 <div class="invalid-feedback d-block small" id="phoneError"></div>
               </div>
 
+              <!-- Optional Collecting Person Number -->
+              <div class="mb-3">
+                <label for="collectorPhone" class="form-label form-label-custom d-flex align-items-center gap-2">
+                  <span data-i18n="label_collector_phone">ശേഖരിക്കുന്ന ആളുടെ മൊബൈൽ നമ്പർ</span>
+                  <span class="badge rounded-pill bg-light text-muted border fw-normal small" data-i18n="label_optional">ഐച്ഛികം</span>
+                </label>
+                <div class="input-group">
+                  <span class="input-group-text input-group-text-emerald"><i class="bi bi-person-lines-fill"></i></span>
+                  <input
+                    type="tel"
+                    class="form-control input-emerald"
+                    id="collectorPhone"
+                    name="collector_phone"
+                    maxlength="20"
+                    inputmode="tel"
+                    data-i18n-placeholder="placeholder_collector_phone"
+                    placeholder="ഉദാ: 9876543210 (നിങ്ങളുടെയോ വോളണ്ടിയറുടെയോ)"
+                    autocomplete="tel">
+                </div>
+                <div class="form-text small" data-i18n="hint_collector_phone">ബോക്സ്/തുക ശേഖരിക്കാൻ വിളിക്കേണ്ട നമ്പർ.</div>
+                <div class="invalid-feedback d-block small" id="collectorPhoneError"></div>
+              </div>
+
               <!-- Number of Boxes -->
               <div class="mb-3">
                 <label for="contributorBoxes" class="form-label form-label-custom">
@@ -242,6 +268,76 @@
                   <button type="button" class="box-chip" data-boxes="5">5</button>
                   <button type="button" class="box-chip" data-boxes="10">10</button>
                   <button type="button" class="box-chip" data-boxes="25">25</button>
+                </div>
+              </div>
+
+              <!-- Optional Delivery Address & OpenStreetMap Picker -->
+              <div class="mb-3">
+                <label for="contributorAddress" class="form-label form-label-custom d-flex align-items-center gap-2">
+                  <span data-i18n="label_delivery_address">ഡെലിവറി വിലാസം</span>
+                  <span class="badge rounded-pill bg-light text-muted border fw-normal small" data-i18n="label_optional">ഐച്ഛികം</span>
+                </label>
+                <div class="input-group">
+                  <span class="input-group-text input-group-text-emerald align-items-start pt-2">
+                    <i class="bi bi-geo-alt-fill"></i>
+                  </span>
+                  <textarea
+                    class="form-control input-emerald"
+                    id="contributorAddress"
+                    name="delivery_address"
+                    rows="2"
+                    maxlength="400"
+                    data-i18n-placeholder="placeholder_delivery_address"
+                    placeholder="വീട്ടുപേര്, സ്ഥലം, ലാൻഡ്‌മാർക്ക്..."
+                    autocomplete="street-address"></textarea>
+                </div>
+                <div class="invalid-feedback d-block small" id="addressError"></div>
+
+                <input type="hidden" id="deliveryLat" name="delivery_lat" value="">
+                <input type="hidden" id="deliveryLng" name="delivery_lng" value="">
+
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                  <button type="button" id="toggleMapBtn" class="btn btn-sm btn-outline-success rounded-pill px-3 fw-semibold">
+                    <i class="bi bi-map me-1"></i><span id="toggleMapBtnText" data-i18n="btn_pick_on_map">മാപ്പിൽ തിരഞ്ഞെടുക്കുക</span>
+                  </button>
+                  <button type="button" id="useMyLocationBtn" class="btn btn-sm btn-outline-secondary rounded-pill px-3 fw-semibold">
+                    <i class="bi bi-crosshair me-1"></i><span data-i18n="btn_use_my_location">എന്റെ ലൊക്കേഷൻ</span>
+                  </button>
+                  <button type="button" id="clearLocationBtn" class="btn btn-sm btn-outline-danger rounded-pill px-3 fw-semibold d-none">
+                    <i class="bi bi-x-lg me-1"></i><span data-i18n="btn_clear_location">ഒഴിവാക്കുക</span>
+                  </button>
+                </div>
+
+                <div id="selectedCoordsBadge" class="coords-badge mt-2 d-none">
+                  <i class="bi bi-pin-map-fill"></i>
+                  <span id="selectedCoordsText"></span>
+                </div>
+
+                <!-- Collapsible Free OpenStreetMap + Nominatim Picker -->
+                <div id="mapPickerWrap" class="map-picker-wrap mt-2 d-none">
+                  <div class="map-search-wrap mb-2">
+                    <div class="input-group input-group-sm">
+                      <input
+                        type="search"
+                        id="mapSearchInput"
+                        class="form-control"
+                        data-i18n-placeholder="placeholder_map_search"
+                        placeholder="സ്ഥലം തിരയുക (ഉദാ: ഊരകം, മലപ്പുറം)..."
+                        autocomplete="off">
+                      <button type="button" id="mapSearchBtn" class="btn btn-success px-3">
+                        <i class="bi bi-search me-1"></i><span data-i18n="btn_map_search">തിരയുക</span>
+                      </button>
+                    </div>
+                    <div id="mapSearchResults" class="map-search-results d-none"></div>
+                  </div>
+
+                  <div id="deliveryMap" class="delivery-map" aria-label="Delivery location map"></div>
+
+                  <div class="d-flex justify-content-between align-items-center gap-2 mt-2">
+                    <small class="text-muted" id="mapStatusText" data-i18n="hint_map_pick">
+                      മാപ്പിൽ ക്ലിക്ക് ചെയ്യുക അല്ലെങ്കിൽ പിൻ നീക്കുക.
+                    </small>
+                  </div>
                 </div>
               </div>
 
@@ -275,6 +371,7 @@
   <!-- Scripts -->
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="assets/js/translations.js"></script>
   <script src="assets/js/supabase.js"></script>
   <script src="assets/js/public.js"></script>

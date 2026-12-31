@@ -114,6 +114,15 @@
     if (msg.includes('INVALID_BOXES')) {
       return t('err_boxes_invalid');
     }
+    if (msg.includes('INVALID_ADDRESS')) {
+      return t('err_address_length');
+    }
+    if (msg.includes('INVALID_LOCATION')) {
+      return t('err_location_invalid');
+    }
+    if (msg.includes('INVALID_COLLECTOR_PHONE')) {
+      return t('err_collector_phone_invalid');
+    }
     return msg || t('err_network');
   }
 

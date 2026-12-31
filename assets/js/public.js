@@ -82,11 +82,18 @@
 
     if (closedBox && formEl) {
       closedBox.classList.toggle('d-none', !!campaignState.is_open);
-      formEl.querySelectorAll('input, button').forEach((ctrl) => {
+      formEl.querySelectorAll('input, textarea, button').forEach((ctrl) => {
         if (!ctrl.classList.contains('btn-allow-closed')) {
           ctrl.disabled = !campaignState.is_open;
         }
       });
+    }
+
+    const mapWrap = document.getElementById('mapPickerWrap');
+    const toggleBtnText = document.getElementById('toggleMapBtnText');
+    if (mapWrap && toggleBtnText) {
+      const isVisible = !mapWrap.classList.contains('d-none');
+      toggleBtnText.textContent = isVisible ? t('btn_hide_map') : t('btn_pick_on_map');
     }
   }
 
@@ -180,7 +187,320 @@
   function clearFieldErrors() {
     setFieldError('contributorName', 'nameError', '');
     setFieldError('contributorPhone', 'phoneError', '');
+    setFieldError('collectorPhone', 'collectorPhoneError', '');
     setFieldError('contributorBoxes', 'boxesError', '');
+    setFieldError('contributorAddress', 'addressError', '');
+  }
+
+  // --------------------------------------------------------------------------
+  // Free OpenStreetMap (Leaflet + Nominatim) Location Picker
+  // --------------------------------------------------------------------------
+  const DEFAULT_MAP_CENTER = [11.0908, 75.9675]; // Oorakam, Malappuram, Kerala
+  const DEFAULT_MAP_ZOOM = 12;
+  let deliveryMap = null;
+  let deliveryMarker = null;
+  let searchDebounceTimer = null;
+
+  function setMapStatus(message) {
+    const el = document.getElementById('mapStatusText');
+    if (el) el.textContent = message;
+  }
+
+  function updateCoordsUI(lat, lng) {
+    const latInput = document.getElementById('deliveryLat');
+    const lngInput = document.getElementById('deliveryLng');
+    const badge = document.getElementById('selectedCoordsBadge');
+    const badgeText = document.getElementById('selectedCoordsText');
+    const clearBtn = document.getElementById('clearLocationBtn');
+    const addrInput = document.getElementById('contributorAddress');
+    const t = window.EPZ_I18N ? window.EPZ_I18N.t : (k) => k;
+
+    const hasCoords =
+      lat !== null &&
+      lat !== undefined &&
+      lng !== null &&
+      lng !== undefined &&
+      Number.isFinite(Number(lat)) &&
+      Number.isFinite(Number(lng));
+
+    if (latInput) latInput.value = hasCoords ? Number(lat).toFixed(6) : '';
+    if (lngInput) lngInput.value = hasCoords ? Number(lng).toFixed(6) : '';
+
+    if (badge && badgeText) {
+      if (hasCoords) {
+        badgeText.textContent = `${t('map_selected_prefix')}: ${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}`;
+        badge.classList.remove('d-none');
+      } else {
+        badge.classList.add('d-none');
+      }
+    }
+
+    if (clearBtn) {
+      const hasAddress = addrInput && addrInput.value.trim().length > 0;
+      clearBtn.classList.toggle('d-none', !hasCoords && !hasAddress);
+    }
+  }
+
+  function ensureMapInitialized() {
+    const mapEl = document.getElementById('deliveryMap');
+    if (!mapEl) return false;
+    if (typeof window.L === 'undefined') {
+      setMapStatus('Map library failed to load. You can still type your address above.');
+      return false;
+    }
+
+    if (!deliveryMap) {
+      deliveryMap = window.L.map(mapEl, {
+        center: DEFAULT_MAP_CENTER,
+        zoom: DEFAULT_MAP_ZOOM,
+        scrollWheelZoom: false,
+      });
+
+      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors',
+      }).addTo(deliveryMap);
+
+      deliveryMap.on('click', (ev) => {
+        if (!campaignState.is_open) return;
+        placeMarker(ev.latlng.lat, ev.latlng.lng, true, null);
+      });
+    }
+
+    setTimeout(() => {
+      if (deliveryMap) deliveryMap.invalidateSize();
+    }, 120);
+    return true;
+  }
+
+  async function reverseGeocode(lat, lng) {
+    const addrInput = document.getElementById('contributorAddress');
+    const t = window.EPZ_I18N.t;
+    setMapStatus(t('map_searching'));
+    try {
+      const url =
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2` +
+        `&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}` +
+        `&zoom=18&addressdetails=1&accept-language=en,ml`;
+      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error('Reverse geocode failed');
+      const data = await res.json();
+      if (data && data.display_name && addrInput) {
+        addrInput.value = String(data.display_name).slice(0, 400);
+        addrInput.classList.remove('is-invalid');
+        updateCoordsUI(lat, lng);
+      }
+      setMapStatus(t('hint_map_pick'));
+    } catch (err) {
+      console.warn('Nominatim reverse error:', err);
+      setMapStatus(t('hint_map_pick'));
+    }
+  }
+
+  function placeMarker(lat, lng, shouldReverse = true, knownAddress = null, zoomLevel = 16) {
+    if (!ensureMapInitialized()) return;
+
+    const latNum = Number(lat);
+    const lngNum = Number(lng);
+    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) return;
+
+    if (!deliveryMarker) {
+      deliveryMarker = window.L.marker([latNum, lngNum], { draggable: true }).addTo(deliveryMap);
+      deliveryMarker.on('dragend', () => {
+        const pos = deliveryMarker.getLatLng();
+        updateCoordsUI(pos.lat, pos.lng);
+        reverseGeocode(pos.lat, pos.lng);
+      });
+    } else {
+      deliveryMarker.setLatLng([latNum, lngNum]);
+    }
+
+    deliveryMap.setView([latNum, lngNum], Math.max(deliveryMap.getZoom(), zoomLevel));
+    updateCoordsUI(latNum, lngNum);
+
+    if (knownAddress) {
+      const addrInput = document.getElementById('contributorAddress');
+      if (addrInput) {
+        addrInput.value = String(knownAddress).slice(0, 400);
+        addrInput.classList.remove('is-invalid');
+      }
+      updateCoordsUI(latNum, lngNum);
+    } else if (shouldReverse) {
+      reverseGeocode(latNum, lngNum);
+    }
+  }
+
+  function toggleMapPicker(forceShow = null) {
+    const wrap = document.getElementById('mapPickerWrap');
+    const textEl = document.getElementById('toggleMapBtnText');
+    if (!wrap) return;
+    const shouldShow = forceShow !== null ? forceShow : wrap.classList.contains('d-none');
+    wrap.classList.toggle('d-none', !shouldShow);
+    if (textEl && window.EPZ_I18N) {
+      textEl.textContent = shouldShow
+        ? window.EPZ_I18N.t('btn_hide_map')
+        : window.EPZ_I18N.t('btn_pick_on_map');
+    }
+    if (shouldShow) {
+      ensureMapInitialized();
+    }
+  }
+
+  function hideSearchResults() {
+    const list = document.getElementById('mapSearchResults');
+    if (list) {
+      list.classList.add('d-none');
+      list.innerHTML = '';
+    }
+  }
+
+  async function searchPlacesNominatim() {
+    const input = document.getElementById('mapSearchInput');
+    const list = document.getElementById('mapSearchResults');
+    const t = window.EPZ_I18N.t;
+    if (!input || !list) return;
+
+    const query = input.value.trim();
+    if (query.length < 2) {
+      hideSearchResults();
+      return;
+    }
+
+    list.classList.remove('d-none');
+    list.innerHTML = `<div class="p-2 small text-muted text-center">${window.EPZ.escapeHtml(t('map_searching'))}</div>`;
+
+    try {
+      const url =
+        `https://nominatim.openstreetmap.org/search?format=jsonv2` +
+        `&q=${encodeURIComponent(query)}&limit=5&addressdetails=1&accept-language=en,ml`;
+      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error('Search failed');
+      const results = await res.json();
+
+      if (!Array.isArray(results) || results.length === 0) {
+        list.innerHTML = `<div class="p-2 small text-muted text-center">${window.EPZ.escapeHtml(t('map_no_results'))}</div>`;
+        return;
+      }
+
+      list.innerHTML = results
+        .map(
+          (r) => `
+          <button type="button" class="map-search-item" data-lat="${window.EPZ.escapeHtml(r.lat)}" data-lng="${window.EPZ.escapeHtml(r.lon)}" data-label="${window.EPZ.escapeHtml(r.display_name)}">
+            <i class="bi bi-geo-alt-fill text-success mt-1 flex-shrink-0"></i>
+            <span>${window.EPZ.escapeHtml(r.display_name)}</span>
+          </button>`
+        )
+        .join('');
+
+      list.querySelectorAll('.map-search-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const lat = Number(btn.getAttribute('data-lat'));
+          const lng = Number(btn.getAttribute('data-lng'));
+          const label = btn.getAttribute('data-label') || '';
+          placeMarker(lat, lng, false, label, 16);
+          input.value = '';
+          hideSearchResults();
+          setMapStatus(t('hint_map_pick'));
+        });
+      });
+    } catch (err) {
+      console.warn('Nominatim search error:', err);
+      list.innerHTML = `<div class="p-2 small text-danger text-center">${window.EPZ.escapeHtml(t('map_search_error'))}</div>`;
+    }
+  }
+
+  function handleUseMyLocation() {
+    const t = window.EPZ_I18N.t;
+    if (!navigator.geolocation) {
+      window.EPZ.showToast(t('map_geo_unsupported'), 'warning');
+      return;
+    }
+
+    const btn = document.getElementById('useMyLocationBtn');
+    const orig = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>${window.EPZ.escapeHtml(t('map_locating'))}`;
+    }
+
+    toggleMapPicker(true);
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        placeMarker(pos.coords.latitude, pos.coords.longitude, true, null, 17);
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      },
+      (err) => {
+        console.warn('Geolocation error:', err);
+        window.EPZ.showToast(t('map_geo_error'), 'warning');
+        setMapStatus(t('map_geo_error'));
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  }
+
+  function clearDeliveryLocation() {
+    const addrInput = document.getElementById('contributorAddress');
+    if (addrInput) addrInput.value = '';
+    if (deliveryMarker && deliveryMap) {
+      deliveryMap.removeLayer(deliveryMarker);
+      deliveryMarker = null;
+    }
+    hideSearchResults();
+    updateCoordsUI(null, null);
+    setFieldError('contributorAddress', 'addressError', '');
+  }
+
+  function initMapPicker() {
+    const toggleBtn = document.getElementById('toggleMapBtn');
+    const locBtn = document.getElementById('useMyLocationBtn');
+    const clearBtn = document.getElementById('clearLocationBtn');
+    const searchInput = document.getElementById('mapSearchInput');
+    const searchBtn = document.getElementById('mapSearchBtn');
+    const addrInput = document.getElementById('contributorAddress');
+
+    toggleBtn?.addEventListener('click', () => toggleMapPicker());
+    locBtn?.addEventListener('click', handleUseMyLocation);
+    clearBtn?.addEventListener('click', clearDeliveryLocation);
+    searchBtn?.addEventListener('click', searchPlacesNominatim);
+
+    searchInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        clearTimeout(searchDebounceTimer);
+        searchPlacesNominatim();
+      }
+    });
+
+    searchInput?.addEventListener('input', () => {
+      clearTimeout(searchDebounceTimer);
+      const q = searchInput.value.trim();
+      if (q.length < 3) {
+        hideSearchResults();
+        return;
+      }
+      searchDebounceTimer = setTimeout(searchPlacesNominatim, 550);
+    });
+
+    addrInput?.addEventListener('input', () => {
+      addrInput.classList.remove('is-invalid');
+      const lat = document.getElementById('deliveryLat')?.value;
+      const lng = document.getElementById('deliveryLng')?.value;
+      updateCoordsUI(lat ? Number(lat) : null, lng ? Number(lng) : null);
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.map-search-wrap')) {
+        hideSearchResults();
+      }
+    });
   }
 
   function initQuickBoxChips() {
@@ -230,13 +550,23 @@
 
     const nameInput = document.getElementById('contributorName');
     const phoneInput = document.getElementById('contributorPhone');
+    const collectorPhoneInput = document.getElementById('collectorPhone');
     const boxesInput = document.getElementById('contributorBoxes');
+    const addressInput = document.getElementById('contributorAddress');
+    const latInput = document.getElementById('deliveryLat');
+    const lngInput = document.getElementById('deliveryLng');
     const submitBtn = document.getElementById('submitContributionBtn');
 
     const name = nameInput.value.trim().replace(/\s+/g, ' ');
     const phone = phoneInput.value.trim();
+    const collectorPhone = collectorPhoneInput ? collectorPhoneInput.value.trim() : '';
     const boxesRaw = boxesInput.value.trim();
     const boxes = Number(boxesRaw);
+    const deliveryAddress = addressInput ? addressInput.value.trim().replace(/\s+/g, ' ') : '';
+    const latRaw = latInput ? latInput.value.trim() : '';
+    const lngRaw = lngInput ? lngInput.value.trim() : '';
+    const deliveryLat = latRaw !== '' && lngRaw !== '' ? Number(latRaw) : null;
+    const deliveryLng = latRaw !== '' && lngRaw !== '' ? Number(lngRaw) : null;
 
     let hasError = false;
     if (name.length < 2 || name.length > 120) {
@@ -247,8 +577,28 @@
       setFieldError('contributorPhone', 'phoneError', t('err_phone_invalid'));
       hasError = true;
     }
+    if (collectorPhone && !window.EPZ.validatePhone(collectorPhone)) {
+      setFieldError('collectorPhone', 'collectorPhoneError', t('err_collector_phone_invalid'));
+      hasError = true;
+    }
     if (!boxesRaw || !Number.isInteger(boxes) || boxes < 1 || boxes > 10000) {
       setFieldError('contributorBoxes', 'boxesError', t('err_boxes_invalid'));
+      hasError = true;
+    }
+    if (deliveryAddress.length > 400) {
+      setFieldError('contributorAddress', 'addressError', t('err_address_length'));
+      hasError = true;
+    }
+    if (
+      deliveryLat !== null &&
+      (!Number.isFinite(deliveryLat) ||
+        !Number.isFinite(deliveryLng) ||
+        deliveryLat < -90 ||
+        deliveryLat > 90 ||
+        deliveryLng < -180 ||
+        deliveryLng > 180)
+    ) {
+      setFieldError('contributorAddress', 'addressError', t('err_location_invalid'));
       hasError = true;
     }
 
@@ -266,6 +616,10 @@
         p_name: name,
         p_phone: phone,
         p_boxes: boxes,
+        p_delivery_address: deliveryAddress,
+        p_delivery_lat: deliveryLat,
+        p_delivery_lng: deliveryLng,
+        p_collector_phone: collectorPhone,
       });
 
       if (error) throw error;
@@ -327,6 +681,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     initScrollEffects();
     initQuickBoxChips();
+    initMapPicker();
     loadPublicStats(false);
 
     const form = document.getElementById('contributionForm');
@@ -338,6 +693,9 @@
     document.addEventListener('epz:langchange', () => {
       applyDynamicCampaignText();
       clearFieldErrors();
+      const lat = document.getElementById('deliveryLat')?.value;
+      const lng = document.getElementById('deliveryLng')?.value;
+      updateCoordsUI(lat ? Number(lat) : null, lng ? Number(lng) : null);
     });
 
     // Subtle live counter refresh every 45s while tab is visible
@@ -348,7 +706,7 @@
     }, 45000);
 
     // Clear inline validation errors on input
-    ['contributorName', 'contributorPhone', 'contributorBoxes'].forEach((id) => {
+    ['contributorName', 'contributorPhone', 'collectorPhone', 'contributorBoxes'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) {
         el.addEventListener('input', () => el.classList.remove('is-invalid'));
